@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Nessuna connessione consentita: i dati restano nel browser -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Meraki Security Assessment – da JSON a CSV</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f6f5; --panel: #fff; --text: #17211c; --muted: #56635c; --line: #d3dbd6;
+    --accent: #1b6b43; --on-accent: #fff;
+    --critico: #b3261e; --attenzione: #9a5b00; --informativo: #1f5fa8; --verifica: #6b4ba1; --ok: #1b6b43;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121815; --panel: #1b2420; --text: #e6ece8; --muted: #a0ada6; --line: #34413a;
+      --accent: #6fcf97; --on-accent: #0d1a13;
+      --critico: #ff8a80; --attenzione: #f5b856; --informativo: #8ab8f0; --verifica: #c0a5ee; --ok: #6fcf97;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 1280px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 4px; }
+  p { margin: 0; }
+  .muted { color: var(--muted); }
+  label { display: block; font-weight: 600; margin: 24px 0 6px; }
+  textarea { width: 100%; height: 170px; padding: 12px; resize: vertical; font: 13px/1.45 Consolas, monospace;
+    color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+  textarea.over { border: 2px dashed var(--accent); }
+  button, select, input[type=search] { font: inherit; color: inherit; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 6px; padding: 8px 14px; min-height: 40px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  .row input[type=search] { flex: 1 1 220px; min-width: 0; }
+  #message { margin-top: 14px; min-height: 1.5em; }
+  #message.error { color: var(--critico); font-weight: 600; }
+  #result { margin-top: 28px; }
+  #result h2 { font-size: 1.15rem; margin: 0; }
+  .scroll { overflow: auto; max-height: 65vh; margin-top: 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); min-width: 90px; max-width: 340px; overflow-wrap: break-word; }
+  th { position: sticky; top: 0; background: var(--panel); white-space: nowrap; }
+  td:first-child { font-weight: 600; white-space: nowrap; }
+  .s-critico { color: var(--critico); } .s-attenzione { color: var(--attenzione); }
+  .s-informativo { color: var(--informativo); } .s-non-verificabile { color: var(--verifica); }
+  .s-ok { color: var(--ok); } .s-non-applicabile { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Da JSON a CSV</h1>
+  <p class="muted">Per l'output di Build Report del workflow Meraki Security Assessment. Il testo resta in questa pagina: non viene inviato a nessun server.</p>
+
+  <label for="input">Incolla l'output, oppure trascina qui il file</label>
+  <textarea id="input" spellcheck="false" autocomplete="off" placeholder='{ "csvText": "stato;area;regola;…", "summary": "…" }'></textarea>
+  <div class="row">
+    <button id="convert" class="primary">Converti</button>
+    <button id="pick">Scegli un file</button>
+    <button id="clear">Svuota</button>
+    <input id="file" type="file" accept=".json,.txt,.csv" hidden>
+  </div>
+  <p id="message" role="status"></p>
+
+  <section id="result" hidden>
+    <div class="row">
+      <h2 id="count"></h2>
+      <button id="download" class="primary">Scarica CSV</button>
+    </div>
+    <div class="row">
+      <select id="status" aria-label="Filtra per stato"></select>
+      <input id="search" type="search" placeholder="Cerca rete, regola o valore" aria-label="Cerca nel report">
+    </div>
+    <p id="filterNote" class="muted" style="margin-top:8px"></p>
+    <div class="scroll" tabindex="0" aria-label="Anteprima del report"><table><thead></thead><tbody></tbody></table></div>
+  </section>
+</main>
+<script>
+"use strict";
+const HEADER = "stato;area;regola;";
+const $ = id => document.getElementById(id);
+let csvText = "", header = [], rows = [];
+
+// Cerca il CSV ovunque nel JSON: l'output puo' essere annidato
+function findCsv(node) {
+  if (typeof node === "string") return node.startsWith(HEADER) ? node : null;
+  if (node === null || typeof node !== "object") return null;
+  for (const child of Object.values(node)) {
+    const text = findCsv(child);
+    if (text) return text;
+  }
+  return null;
+}
+
+function extractCsv(input) {
+  const text = input.replace(/^\uFEFF/, "").trim();
+  if (!text) throw new Error("Incolla prima l'output di Build Report.");
+  // Copiato solo il valore di csvText
+  if (text.startsWith(HEADER)) {
+    if (/\n/.test(text)) return text.replace(/\r?\n/g, "\r\n") + "\r\n";
+    return JSON.parse('"' + text.replace(/"$/, "") + '"');
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (error) {
+    throw new Error("Il testo non è un JSON completo: copia tutto, dalla prima { all'ultima }.");
+  }
+  const csv = findCsv(data);
+  if (!csv) throw new Error("Nel testo non c'è il report: serve l'output di Build Report, con il campo csvText.");
+  return csv;
+}
+
+function parseCsv(text) {
+  const table = [];
+  let row = [], cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (text[i + 1] === '"') { cell += '"'; i++; }
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === ";") { row.push(cell); cell = ""; }
+    else if (c === "\n") { row.push(cell); table.push(row); row = []; cell = ""; }
+    else if (c !== "\r") cell += c;
+  }
+  if (cell || row.length) { row.push(cell); table.push(row); }
+  return table;
+}
+
+function show(text, isError) {
+  $("message").textContent = text;
+  $("message").className = isError ? "error" : "";
+}
+
+function render() {
+  const status = $("status").value;
+  const words = $("search").value.toLowerCase();
+  const visible = rows.filter(r =>
+    (!status || r[0] === status) && (!words || r.join(" ").toLowerCase().includes(words)));
+  const body = document.createDocumentFragment();
+  for (const r of visible) {
+    const tr = document.createElement("tr");
+    r.forEach((value, i) => {
+      const td = document.createElement("td");
+      td.textContent = value;
+      if (i === 0) td.className = "s-" + value.toLowerCase().replace(/ /g, "-");
+      tr.append(td);
+    });
+    body.append(tr);
+  }
+  document.querySelector("tbody").replaceChildren(body);
+  $("filterNote").textContent = visible.length === rows.length ? ""
+    : `${visible.length} righe su ${rows.length}. Il CSV scaricato contiene sempre tutte le righe.`;
+}
+
+function reset() {
+  csvText = ""; header = []; rows = [];
+  $("result").hidden = true;
+  document.querySelector("tbody").replaceChildren();
+}
+
+function convert() {
+  reset();
+  try {
+    csvText = extractCsv($("input").value);
+  } catch (error) {
+    show(error instanceof SyntaxError ? "Il testo copiato è incompleto: ricopialo per intero." : error.message, true);
+    return;
+  }
+  [header, ...rows] = parseCsv(csvText);
+  const broken = rows.filter(r => r.length !== header.length).length;
+  const tr = document.createElement("tr");
+  for (const name of header) {
+    const th = document.createElement("th");
+    th.scope = "col"; th.textContent = name; tr.append(th);
+  }
+  document.querySelector("thead").replaceChildren(tr);
+  const totals = new Map();
+  for (const r of rows) totals.set(r[0], (totals.get(r[0]) || 0) + 1);
+  $("status").replaceChildren(new Option(`Tutti gli stati (${rows.length})`, ""),
+    ...[...totals].map(([name, n]) => new Option(`${name} (${n})`, name)));
+  $("search").value = "";
+  $("count").textContent = `${rows.length} righe`;
+  $("result").hidden = false;
+  render();
+  if (broken) show(`${broken} righe hanno un numero di colonne diverso dall'intestazione: il testo potrebbe essere incompleto.`, true);
+  else show("Report pronto.", false);
+}
+
+function download() {
+  const org = (csvText.match(/ORGANIZZAZIONE (\d+)/) || [])[1];
+  const now = new Date(), two = n => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}_${two(now.getHours())}${two(now.getMinutes())}`;
+  // Il BOM fa riconoscere gli accenti a Excel
+  const url = URL.createObjectURL(new Blob(["\uFEFF" + csvText], {type: "text/csv;charset=utf-8"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = ["assessment", org, stamp].filter(Boolean).join("_") + ".csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function load(file) {
+  if (!file) return;
+  $("input").value = await file.text();
+  convert();
+}
+
+$("convert").onclick = convert;
+$("input").addEventListener("paste", () => setTimeout(convert));
+$("pick").onclick = () => $("file").click();
+$("file").onchange = event => { load(event.target.files[0]); event.target.value = ""; };
+$("clear").onclick = () => { $("input").value = ""; reset(); show("", false); $("input").focus(); };
+$("download").onclick = download;
+$("status").onchange = render;
+$("search").oninput = render;
+addEventListener("dragover", event => { event.preventDefault(); $("input").classList.add("over"); });
+addEventListener("dragleave", event => { if (!event.relatedTarget) $("input").classList.remove("over"); });
+addEventListener("drop", event => {
+  event.preventDefault();
+  $("input").classList.remove("over");
+  load(event.dataTransfer.files[0]);
+});
+</script>
+</body>
+</html>

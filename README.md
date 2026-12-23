@@ -1,29 +1,30 @@
 # json_to_csv
 
-Convertitore per il workflow Meraki "Security Assessment automation": trasforma l'output JSON
-dell'attività **Build Report** in un CSV pronto per Excel.
+Converter for the Meraki "Security Assessment automation" workflow: turns the JSON output of the
+**Build Report** activity into a CSV ready for Excel.
 
-## Uso
+## Usage
 
-1. Scarica `index.html` e aprilo con un doppio clic (Edge, Chrome o Firefox).
-2. In Cisco Workflows apri l'esecuzione, clicca su **Build Report** e copia tutto l'output.
-3. Incollalo nella pagina, oppure trascina il file JSON: la conversione parte da sola.
-4. Premi **Scarica CSV**.
+1. Download `index.html` and double-click it (Edge, Chrome or Firefox).
+2. In Cisco Workflows, open the run, click **Build Report** and copy the whole output.
+3. Paste it into the page, or drop the JSON file: the conversion starts on its own.
+4. Click **Download CSV**.
 
-L'anteprima si può filtrare per stato e per testo. Il CSV scaricato contiene sempre tutte le righe.
+The preview can be filtered by status and by text. The downloaded CSV always contains every row.
 
-Per provarlo senza un report vero c'è `esempi/esempio.json`, con dati inventati.
+To try it without a real report, use `examples/example.json`, which contains made-up data.
 
-## Riservatezza
+## Privacy
 
-La conversione avviene nel browser e la pagina non può aprire connessioni di rete.
-Non caricare report reali in questo repository: contengono nomi di amministratori e vulnerabilità.
+The conversion runs in the browser, and the page cannot open network connections.
+Do not upload real reports to this repository: they contain administrator names and vulnerabilities.
 
-## Formato
+## Format
 
-Il JSON deve contenere un campo di testo che inizia con `stato;area;regola;` (di norma `csvText`).
-Il CSV usa `;` come separatore e la codifica UTF-8 con BOM.
+The JSON must contain a text field starting with `status;area;rule;` or `stato;area;regola;`
+(normally `csvText`): reports in English and Italian are both supported.
+The CSV uses `;` as separator and UTF-8 encoding with BOM.
 
-## Licenza
+## License
 
 MIT
